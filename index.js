@@ -191,13 +191,16 @@ const getStatisticsImpl = async (
     field === "Formula" ? jsexprToSQL(value_fml) : `"${db.sqlsanitize(field)}"`;
   let sql;
   if (statistic.startsWith("Latest ")) {
-    const dateField = statistic.replace("Latest ", "");
-    sql = `select ${fieldExpr} as the_stat from ${schema}"${db.sqlsanitize(
-      tbl.name
-    )}"
-    where "${dateField}"=(select max("${dateField}") from ${schema}"${db.sqlsanitize(
-      tbl.name
-    )}" ${where ? ` and ${where}` : ""})`;
+    const dateField = db.sqlsanitize(statistic.replace("Latest ", ""));
+    const table = `${schema}"${db.sqlsanitize(tbl.name)}"`;
+    // Apply the filter to both the maximum and any rows tied at that value.
+    const source = where ? '"filtered rows"' : table;
+    const filter = where
+      ? `with ${source} as (select * from ${table} ${where})`
+      : "";
+    sql = `${filter}
+    select ${fieldExpr} as the_stat from ${source}
+    where "${dateField}" = (select max("${dateField}") from ${source})`;
   } else
     sql = `select ${statisticOnField(
       statistic,
@@ -235,8 +238,6 @@ const run = async (
         state,
         req
       );
-  let the_stat = rows[0].the_stat;
-  if (the_stat === null && statistic == "Sum") the_stat = 0;
 
   const wrapper = (t) =>
     div(
@@ -245,6 +246,10 @@ const run = async (
       span({ class: viewname }, t),
       post_text || ""
     );
+
+  if (!rows.length) return wrapper("");
+  let the_stat = rows[0].the_stat;
+  if (the_stat === null && statistic == "Sum") the_stat = 0;
 
   if (fieldview) {
     const fv = getState().types.Float.fieldviews[fieldview];
